@@ -232,6 +232,7 @@ func (c *CRBApplicationFailoverController) clusterResourceBindingFilter(crb *wor
 	}
 
 	if !c.ResourceInterpreter.HookEnabled(resourceKey.GroupVersionKind(), configv1alpha1.InterpreterOperationInterpretHealth) {
+		emitApplicationFailoverSkippedEvent(c.ResourceInterpreter, c.EventRecorder, crb, crb.Spec.Resource, resourceKey.GroupVersionKind())
 		return false
 	}
 

@@ -92,6 +92,9 @@ const (
 	EventReasonEvictWorkloadFromClusterSucceed = "EvictWorkloadFromClusterSucceed"
 	// EventReasonEvictWorkloadFromClusterFailed indicates that evict workload from cluster failed.
 	EventReasonEvictWorkloadFromClusterFailed = "EvictWorkloadFromClusterFailed"
+	// EventReasonApplicationFailoverSkipped indicates that application failover is skipped for a workload
+	// since its health can not be interpreted.
+	EventReasonApplicationFailoverSkipped = "ApplicationFailoverSkipped"
 )
 
 // Define events for FederatedResourceQuota.

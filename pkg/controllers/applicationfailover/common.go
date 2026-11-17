@@ -20,14 +20,21 @@ import (
 	"fmt"
 	"sync"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/klog/v2"
 
+	configv1alpha1 "github.com/karmada-io/karmada/pkg/apis/config/v1alpha1"
 	policyv1alpha1 "github.com/karmada-io/karmada/pkg/apis/policy/v1alpha1"
 	workv1alpha2 "github.com/karmada-io/karmada/pkg/apis/work/v1alpha2"
+	"github.com/karmada-io/karmada/pkg/events"
 	"github.com/karmada-io/karmada/pkg/features"
+	"github.com/karmada-io/karmada/pkg/resourceinterpreter"
 	"github.com/karmada-io/karmada/pkg/util/helper"
 )
 
@@ -172,4 +179,26 @@ func buildTaskOptions(failoverBehavior *policyv1alpha1.ApplicationFailoverBehavi
 	}
 
 	return taskOpts, nil
+}
+
+// emitApplicationFailoverSkippedEvent records a warning event for the binding and its objectReference
+// when application failover is configured for a workload that has no health interpreter.
+// Such a workload is always considered healthy, so it will never be migrated.
+func emitApplicationFailoverSkippedEvent(interpreter resourceinterpreter.ResourceInterpreter, eventRecorder record.EventRecorder, binding runtime.Object, resource workv1alpha2.ObjectReference, gvk schema.GroupVersionKind) {
+	// Resources that are not workloads, such as ConfigMap, are not expected to be migrated.
+	if !interpreter.HookEnabled(gvk, configv1alpha1.InterpreterOperationInterpretReplica) &&
+		!interpreter.HookEnabled(gvk, configv1alpha1.InterpreterOperationInterpretComponent) {
+		return
+	}
+
+	ref := &corev1.ObjectReference{
+		Kind:       resource.Kind,
+		APIVersion: resource.APIVersion,
+		Namespace:  resource.Namespace,
+		Name:       resource.Name,
+		UID:        resource.UID,
+	}
+
+	eventRecorder.Eventf(binding, corev1.EventTypeWarning, events.EventReasonApplicationFailoverSkipped, "Application failover will not take effect as no health interpreter is found for %s.", gvk.String())
+	eventRecorder.Eventf(ref, corev1.EventTypeWarning, events.EventReasonApplicationFailoverSkipped, "Application failover will not take effect as no health interpreter is found for %s.", gvk.String())
 }

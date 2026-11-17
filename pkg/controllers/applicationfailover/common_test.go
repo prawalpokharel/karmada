@@ -23,13 +23,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 
+	configv1alpha1 "github.com/karmada-io/karmada/pkg/apis/config/v1alpha1"
 	policyv1alpha1 "github.com/karmada-io/karmada/pkg/apis/policy/v1alpha1"
 	workv1alpha2 "github.com/karmada-io/karmada/pkg/apis/work/v1alpha2"
 	"github.com/karmada-io/karmada/pkg/features"
+	"github.com/karmada-io/karmada/pkg/resourceinterpreter"
 )
 
 func TestTimeStampProcess(t *testing.T) {
@@ -419,5 +423,39 @@ func Test_buildTaskOptions(t *testing.T) {
 			gotTaskOptions := workv1alpha2.NewTaskOptions(got...)
 			assert.Equalf(t, tt.want, *gotTaskOptions, "buildTaskOptions(%v, %v, %v, %v, %v)", tt.args.failoverBehavior, tt.args.aggregatedStatus, tt.args.cluster, tt.args.producer, tt.args.clustersBeforeFailover)
 		})
+	}
+}
+
+// fakeResourceInterpreter is a ResourceInterpreter that has the same operations enabled for all kinds.
+type fakeResourceInterpreter struct {
+	resourceinterpreter.ResourceInterpreter
+	enabledOperations sets.Set[configv1alpha1.InterpreterOperation]
+}
+
+func (f fakeResourceInterpreter) HookEnabled(_ schema.GroupVersionKind, operation configv1alpha1.InterpreterOperation) bool {
+	return f.enabledOperations.Has(operation)
+}
+
+func newFakeResourceInterpreter(operations ...configv1alpha1.InterpreterOperation) resourceinterpreter.ResourceInterpreter {
+	return fakeResourceInterpreter{enabledOperations: sets.New(operations...)}
+}
+
+// collectEvents returns all the events that have been recorded.
+func collectEvents(recorder *record.FakeRecorder) []string {
+	close(recorder.Events)
+	var events []string
+	for event := range recorder.Events {
+		events = append(events, event)
+	}
+	return events
+}
+
+// applicationFailoverSkippedEvents returns the events expected to be recorded for the binding of
+// kind bindingKind and the Job it refers to.
+func applicationFailoverSkippedEvents(bindingKind string) []string {
+	event := "Warning ApplicationFailoverSkipped Application failover will not take effect as no health interpreter is found for batch/v1, Kind=Job."
+	return []string{
+		event + " involvedObject{kind=" + bindingKind + ",apiVersion=work.karmada.io/v1alpha2}",
+		event + " involvedObject{kind=Job,apiVersion=batch/v1}",
 	}
 }

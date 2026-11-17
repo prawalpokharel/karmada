@@ -233,6 +233,7 @@ func (c *RBApplicationFailoverController) bindingFilter(rb *workv1alpha2.Resourc
 	}
 
 	if !c.ResourceInterpreter.HookEnabled(resourceKey.GroupVersionKind(), configv1alpha1.InterpreterOperationInterpretHealth) {
+		emitApplicationFailoverSkippedEvent(c.ResourceInterpreter, c.EventRecorder, rb, rb.Spec.Resource, resourceKey.GroupVersionKind())
 		return false
 	}
 

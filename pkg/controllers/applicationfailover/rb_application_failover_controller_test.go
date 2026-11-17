@@ -29,8 +29,10 @@ import (
 	controllerruntime "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	configv1alpha1 "github.com/karmada-io/karmada/pkg/apis/config/v1alpha1"
 	policyv1alpha1 "github.com/karmada-io/karmada/pkg/apis/policy/v1alpha1"
 	workv1alpha2 "github.com/karmada-io/karmada/pkg/apis/work/v1alpha2"
+	"github.com/karmada-io/karmada/pkg/resourceinterpreter"
 	"github.com/karmada-io/karmada/pkg/util/gclient"
 )
 
@@ -291,10 +293,38 @@ func TestRBApplicationFailoverController_updateBinding(t *testing.T) {
 }
 
 func TestRBApplicationFailoverController_clusterResourceBindingFilter(t *testing.T) {
+	// newBinding returns the binding of a Job that is configured with application failover
+	// and has been propagated to a member cluster.
+	newBinding := func(propagateDeps bool) *workv1alpha2.ResourceBinding {
+		return &workv1alpha2.ResourceBinding{
+			TypeMeta:   metav1.TypeMeta{APIVersion: workv1alpha2.GroupVersion.String(), Kind: workv1alpha2.ResourceKindResourceBinding},
+			ObjectMeta: metav1.ObjectMeta{Name: "binding", Namespace: "default"},
+			Spec: workv1alpha2.ResourceBindingSpec{
+				Resource: workv1alpha2.ObjectReference{
+					APIVersion: "batch/v1",
+					Kind:       "Job",
+					Namespace:  "default",
+					Name:       "job",
+				},
+				PropagateDeps: propagateDeps,
+				Failover: &policyv1alpha1.FailoverBehavior{
+					Application: &policyv1alpha1.ApplicationFailoverBehavior{},
+				},
+			},
+			Status: workv1alpha2.ResourceBindingStatus{
+				AggregatedStatus: []workv1alpha2.AggregatedStatusItem{
+					{ClusterName: "memberA", Status: generateRaw()},
+				},
+			},
+		}
+	}
+
 	tests := []struct {
-		name      string
-		binding   *workv1alpha2.ResourceBinding
-		expectRes bool
+		name         string
+		binding      *workv1alpha2.ResourceBinding
+		interpreter  resourceinterpreter.ResourceInterpreter
+		expectRes    bool
+		expectEvents []string
 	}{
 		{
 			name: "crb.Spec.Failover and crb.Spec.Failover.Application is nil",
@@ -362,13 +392,50 @@ func TestRBApplicationFailoverController_clusterResourceBindingFilter(t *testing
 			},
 			expectRes: false,
 		},
+		{
+			name:         "workload with replica interpreter has no health interpreter",
+			binding:      newBinding(true),
+			interpreter:  newFakeResourceInterpreter(configv1alpha1.InterpreterOperationInterpretReplica),
+			expectRes:    false,
+			expectEvents: applicationFailoverSkippedEvents(workv1alpha2.ResourceKindResourceBinding),
+		},
+		{
+			name:         "workload with component interpreter has no health interpreter",
+			binding:      newBinding(true),
+			interpreter:  newFakeResourceInterpreter(configv1alpha1.InterpreterOperationInterpretComponent),
+			expectRes:    false,
+			expectEvents: applicationFailoverSkippedEvents(workv1alpha2.ResourceKindResourceBinding),
+		},
+		{
+			name:        "resource that is not a workload has no health interpreter",
+			binding:     newBinding(true),
+			interpreter: newFakeResourceInterpreter(),
+			expectRes:   false,
+		},
+		{
+			name:        "rb.Spec.PropagateDeps is false",
+			binding:     newBinding(false),
+			interpreter: newFakeResourceInterpreter(configv1alpha1.InterpreterOperationInterpretHealth, configv1alpha1.InterpreterOperationInterpretReplica),
+			expectRes:   false,
+		},
+		{
+			name:        "workload has health interpreter",
+			binding:     newBinding(true),
+			interpreter: newFakeResourceInterpreter(configv1alpha1.InterpreterOperationInterpretHealth, configv1alpha1.InterpreterOperationInterpretReplica),
+			expectRes:   true,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			recorder := record.NewFakeRecorder(10)
+			recorder.IncludeObject = true
 			c := generateRBApplicationFailoverController()
+			c.EventRecorder = recorder
+			c.ResourceInterpreter = tt.interpreter
 			res := c.bindingFilter(tt.binding)
 			assert.Equal(t, tt.expectRes, res)
+			assert.Equal(t, tt.expectEvents, collectEvents(recorder))
 		})
 	}
 }
