@@ -435,6 +435,8 @@ func TestRBApplicationFailoverController_clusterResourceBindingFilter(t *testing
 			c.ResourceInterpreter = tt.interpreter
 			res := c.bindingFilter(tt.binding)
 			assert.Equal(t, tt.expectRes, res)
+			// the event is recorded once, no matter how many times the binding is reconciled.
+			assert.Equal(t, tt.expectRes, c.bindingFilter(tt.binding))
 			assert.Equal(t, tt.expectEvents, collectEvents(recorder))
 		})
 	}

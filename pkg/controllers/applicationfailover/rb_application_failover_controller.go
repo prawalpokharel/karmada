@@ -52,7 +52,9 @@ type RBApplicationFailoverController struct {
 
 	// workloadUnhealthyMap records which clusters the specific resource is in an unhealthy state
 	workloadUnhealthyMap *workloadUnhealthyMap
-	ResourceInterpreter  resourceinterpreter.ResourceInterpreter
+	// skippedEvents records the bindings that have been warned about the skipped application failover
+	skippedEvents       skippedEventTracker
+	ResourceInterpreter resourceinterpreter.ResourceInterpreter
 }
 
 // Reconcile performs a full reconciliation for the object referred to by the Request.
@@ -65,6 +67,7 @@ func (c *RBApplicationFailoverController) Reconcile(ctx context.Context, req con
 	if err := c.Client.Get(ctx, req.NamespacedName, binding); err != nil {
 		if apierrors.IsNotFound(err) {
 			c.workloadUnhealthyMap.delete(req.NamespacedName)
+			c.skippedEvents.delete(req.NamespacedName)
 			return controllerruntime.Result{}, nil
 		}
 		return controllerruntime.Result{}, err
@@ -232,10 +235,14 @@ func (c *RBApplicationFailoverController) bindingFilter(rb *workv1alpha2.Resourc
 		return false
 	}
 
+	key := types.NamespacedName{Namespace: rb.Namespace, Name: rb.Name}
 	if !c.ResourceInterpreter.HookEnabled(resourceKey.GroupVersionKind(), configv1alpha1.InterpreterOperationInterpretHealth) {
-		emitApplicationFailoverSkippedEvent(c.ResourceInterpreter, c.EventRecorder, rb, rb.Spec.Resource, resourceKey.GroupVersionKind())
+		if c.skippedEvents.shouldEmit(key, rb.UID) {
+			emitApplicationFailoverSkippedEvent(c.ResourceInterpreter, c.EventRecorder, rb, rb.Spec.Resource, resourceKey.GroupVersionKind())
+		}
 		return false
 	}
+	c.skippedEvents.delete(key)
 
 	if !rb.Spec.PropagateDeps {
 		return false

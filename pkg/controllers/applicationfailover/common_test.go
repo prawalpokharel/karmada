@@ -459,3 +459,15 @@ func applicationFailoverSkippedEvents(bindingKind string) []string {
 		event + " involvedObject{kind=Job,apiVersion=batch/v1}",
 	}
 }
+
+func TestSkippedEventTracker(t *testing.T) {
+	key := types.NamespacedName{Namespace: "default", Name: "binding"}
+
+	var tracker skippedEventTracker
+	assert.True(t, tracker.shouldEmit(key, "uid-1"), "first reconciliation")
+	assert.False(t, tracker.shouldEmit(key, "uid-1"), "following reconciliations")
+	assert.True(t, tracker.shouldEmit(key, "uid-2"), "binding has been recreated")
+
+	tracker.delete(key)
+	assert.True(t, tracker.shouldEmit(key, "uid-2"), "binding has been forgotten")
+}

@@ -181,6 +181,36 @@ func buildTaskOptions(failoverBehavior *policyv1alpha1.ApplicationFailoverBehavi
 	return taskOpts, nil
 }
 
+// skippedEventTracker records the bindings for which the ApplicationFailoverSkipped event has been
+// emitted, so that the event is emitted once per binding instead of on every reconciliation.
+// The zero value is ready to use.
+type skippedEventTracker struct {
+	sync.Mutex
+	// key is the NamespacedName of the binding, value is the UID of the binding.
+	emitted map[types.NamespacedName]types.UID
+}
+
+// shouldEmit tells if the event has not been emitted for the binding yet, and records the binding.
+func (t *skippedEventTracker) shouldEmit(key types.NamespacedName, uid types.UID) bool {
+	t.Lock()
+	defer t.Unlock()
+
+	if emittedUID, exist := t.emitted[key]; exist && emittedUID == uid {
+		return false
+	}
+	if t.emitted == nil {
+		t.emitted = make(map[types.NamespacedName]types.UID)
+	}
+	t.emitted[key] = uid
+	return true
+}
+
+func (t *skippedEventTracker) delete(key types.NamespacedName) {
+	t.Lock()
+	defer t.Unlock()
+	delete(t.emitted, key)
+}
+
 // emitApplicationFailoverSkippedEvent records a warning event for the binding and its objectReference
 // when application failover is configured for a workload that has no health interpreter.
 // Such a workload is always considered healthy, so it will never be migrated.
